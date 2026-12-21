@@ -1,10 +1,14 @@
 import streamlit as st
-import networkx as nx
+import requests
 import folium
 from streamlit_folium import st_folium
 
+# -----------------------------------
+# SMARTFLOW - BENGALURU ROAD ROUTING
+# -----------------------------------
+
 st.set_page_config(
-    page_title="SMARTFLOW",
+    page_title="SMARTFLOW Bengaluru",
     page_icon="🚦",
     layout="wide"
 )
@@ -12,236 +16,331 @@ st.set_page_config(
 st.markdown("""
 <style>
 .stApp {
-    background-color: #081426;
+    background: #07152b;
     color: white;
 }
 h1, h2, h3 {
-    color: #53C8FF;
+    color: #42c8ff;
 }
 </style>
 """, unsafe_allow_html=True)
 
 st.title("🚦 SMARTFLOW")
-st.subheader("Intelligent Traffic & Route Optimization System")
-st.info("Engineering prototype | Simulated traffic data")
+st.subheader("Bengaluru Intelligent Road Route Optimizer")
 
-# Remember the calculated route across Streamlit reruns
-if "saved_route" not in st.session_state:
-    st.session_state.saved_route = None
-
-roads = {
-    "School Junction": (12.9080, 77.5660),
-    "Office Junction": (12.9160, 77.5750),
-    "Central Junction": (12.9130, 77.5680),
-    "Park Junction": (12.9200, 77.5630),
-    "Market Junction": (12.9250, 77.5730),
-    "Main Junction": (12.9180, 77.5840)
-}
-
-road_list = [
-    ("School Junction", "Central Junction", 2.0, 20),
-    ("Central Junction", "Office Junction", 2.5, 35),
-    ("School Junction", "Park Junction", 3.0, 25),
-    ("Park Junction", "Market Junction", 2.0, 20),
-    ("Market Junction", "Office Junction", 3.0, 30),
-    ("Central Junction", "Market Junction", 2.5, 25),
-    ("Office Junction", "Main Junction", 2.0, 20),
-    ("Market Junction", "Main Junction", 2.5, 30)
-]
-
-st.sidebar.header("Traffic Controls")
-
-traffic = {}
-
-for a, b, distance, speed in road_list:
-    name = a + " - " + b
-    traffic[name] = st.sidebar.slider(
-        name, 0, 100, 35, key="traffic_" + name
-    )
-
-accident = st.sidebar.checkbox(
-    "Simulate accident",
-    key="accident"
+st.info(
+    "Real mapped roads | Silk Institute to Majestic"
 )
 
-accident_road = st.sidebar.selectbox(
-    "Affected road",
-    list(traffic.keys())
-)
+# Actual station coordinates (latitude, longitude)
+START = (12.8746, 77.5660)
+END = (12.9767, 77.5713)
 
-# Build road network
-G = nx.Graph()
+START_NAME = "Silk Institute Metro Station"
+END_NAME = "Majestic Metro Station"
 
-for a, b, distance, speed in road_list:
-    name = a + " - " + b
-    congestion = traffic[name]
+# -----------------------------------
+# SESSION STATE
+# -----------------------------------
 
-    actual_speed = max(
-        8, speed * (1 - congestion / 125)
+if "routes" not in st.session_state:
+    st.session_state.routes = None
+
+if "selected_route" not in st.session_state:
+    st.session_state.selected_route = 0
+
+# -----------------------------------
+# GET REAL ROAD ROUTES
+# -----------------------------------
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_real_routes():
+
+    # OSRM expects longitude,latitude
+    coordinates = (
+        f"{START[1]},{START[0]};"
+        f"{END[1]},{END[0]}"
     )
 
-    travel_time = distance / actual_speed * 60
-    closed = accident and name == accident_road
-
-    G.add_edge(
-        a, b,
-        time=travel_time,
-        congestion=congestion,
-        closed=closed
+    url = (
+        "https://router.project-osrm.org/"
+        f"route/v1/driving/{coordinates}"
     )
 
-st.header("Route Optimization")
+    params = {
+        "alternatives": "3",
+        "steps": "true",
+        "geometries": "geojson",
+        "overview": "full"
+    }
 
-col1, col2 = st.columns(2)
+    headers = {
+        "User-Agent": "SMARTFLOW-Student-Project/1.0"
+    }
 
-with col1:
-    source = st.selectbox(
-        "Starting point",
-        list(roads.keys())
+    response = requests.get(
+        url,
+        params=params,
+        headers=headers,
+        timeout=40
     )
 
-with col2:
-    destination = st.selectbox(
-        "Destination",
-        list(roads.keys()),
-        index=1
-    )
+    response.raise_for_status()
 
-# Calculate only when the button is pressed
-if st.button("FIND BEST ROUTE", type="primary"):
+    data = response.json()
 
-    st.session_state.saved_route = None
-
-    if source == destination:
-        st.warning("Choose two different locations.")
-
-    else:
-        H = G.copy()
-
-        for u, v, data in list(H.edges(data=True)):
-            if data["closed"]:
-                H.remove_edge(u, v)
-
-        if not nx.has_path(H, source, destination):
-            st.error("No available route found.")
-
-        else:
-            routes = list(
-                nx.shortest_simple_paths(
-                    H, source, destination,
-                    weight="time"
-                )
-            )[:3]
-
-            def calculate_time(route):
-                return sum(
-                    H[u][v]["time"]
-                    for u, v in zip(route[:-1], route[1:])
-                )
-
-            st.session_state.saved_route = {
-                "source": source,
-                "destination": destination,
-                "routes": routes,
-                "times": [calculate_time(r) for r in routes]
-            }
-
-# IMPORTANT: Display results OUTSIDE the button condition
-# This keeps the map visible after Streamlit reruns.
-
-result = st.session_state.saved_route
-
-if result is not None:
-
-    # Check that saved route matches current selections
-    if (result["source"] != source or
-            result["destination"] != destination):
-
-        st.info("Press FIND BEST ROUTE to calculate the new journey.")
-
-    else:
-        best = result["routes"][0]
-        best_time = result["times"][0]
-
-        st.success("SMARTFLOW found the recommended route!")
-
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Travel time", f"{best_time:.1f} min")
-        c2.metric("Road segments", len(best) - 1)
-        c3.metric("Routes found", len(result["routes"]))
-
-        st.subheader("Recommended route")
-        st.write(" → ".join(best))
-
-        for i, route in enumerate(result["routes"]):
-            st.write(
-                f"Alternative {i+1}: "
-                + " → ".join(route)
-                + f" | {result['times'][i]:.1f} minutes"
-            )
-
-        # Create map outside button condition
-        traffic_map = folium.Map(
-            location=[12.916, 77.574],
-            zoom_start=14,
-            tiles="OpenStreetMap"
+    if data.get("code") != "Ok":
+        raise ValueError(
+            data.get("message", "Route not found")
         )
 
-        for u, v, data in G.edges(data=True):
+    return data["routes"]
 
-            color = (
-                "black" if data["closed"]
-                else "red" if data["congestion"] >= 70
-                else "orange" if data["congestion"] >= 40
-                else "green"
-            )
 
-            folium.PolyLine(
-                [roads[u], roads[v]],
-                color=color,
-                weight=5,
-                tooltip=f"{u} - {v}"
-            ).add_to(traffic_map)
+# -----------------------------------
+# ROUTE CALCULATION BUTTON
+# -----------------------------------
+
+st.header("📍 Journey Details")
+
+st.write("Starting point:", START_NAME)
+st.write("Destination:", END_NAME)
+
+if st.button(
+    "🚗 FIND REAL BENGALURU ROUTES",
+    type="primary",
+    use_container_width=True
+):
+
+    try:
+        with st.spinner(
+            "Finding actual Bengaluru road routes..."
+        ):
+            new_routes = get_real_routes()
+
+        st.session_state.routes = new_routes
+        st.session_state.selected_route = 0
+
+        st.success(
+            f"{len(new_routes)} route option(s) found!"
+        )
+
+    except requests.exceptions.RequestException as error:
+        st.error(
+            "Could not connect to the routing service. "
+            "Please check your internet and try again."
+        )
+        st.caption(str(error))
+
+    except (ValueError, KeyError) as error:
+        st.error(f"Route calculation failed: {error}")
+
+
+# -----------------------------------
+# DISPLAY RESULTS OUTSIDE BUTTON
+# This keeps results after reruns.
+# -----------------------------------
+
+if st.session_state.routes:
+
+    routes = st.session_state.routes
+
+    st.divider()
+    st.header("🛣️ Available Driving Routes")
+
+    labels = []
+
+    for i, route in enumerate(routes):
+
+        distance = route["distance"] / 1000
+        minutes = route["duration"] / 60
+
+        labels.append(
+            f"Route {i + 1} | "
+            f"{distance:.1f} km | "
+            f"{minutes:.0f} min"
+        )
+
+    selected_label = st.selectbox(
+        "Select your route",
+        labels,
+        index=min(
+            st.session_state.selected_route,
+            len(labels) - 1
+        )
+    )
+
+    selected_index = labels.index(selected_label)
+
+    st.session_state.selected_route = selected_index
+
+    selected = routes[selected_index]
+
+    # Route statistics
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Distance",
+        f"{selected['distance'] / 1000:.2f} km"
+    )
+
+    col2.metric(
+        "Estimated time",
+        f"{selected['duration'] / 60:.1f} min"
+    )
+
+    col3.metric(
+        "Route options",
+        len(routes)
+    )
+
+    # --------------------------------
+    # BUILD MAP WITH ALL ROUTES
+    # --------------------------------
+
+    traffic_map = folium.Map(
+        location=[
+            (START[0] + END[0]) / 2,
+            (START[1] + END[1]) / 2
+        ],
+        zoom_start=12,
+        tiles="OpenStreetMap"
+    )
+
+    # Draw alternative routes first
+    for i, route in enumerate(routes):
+
+        coordinates = route["geometry"]["coordinates"]
+
+        # GeoJSON coordinates are longitude, latitude
+        locations = [
+            [point[1], point[0]]
+            for point in coordinates
+        ]
+
+        if i == selected_index:
+            color = "blue"
+            weight = 8
+            opacity = 0.95
+        else:
+            color = "green"
+            weight = 5
+            opacity = 0.65
 
         folium.PolyLine(
-            [roads[node] for node in best],
-            color="blue",
-            weight=9,
-            tooltip="Recommended route"
+            locations=locations,
+            color=color,
+            weight=weight,
+            opacity=opacity,
+            tooltip=labels[i]
         ).add_to(traffic_map)
 
-        for name, location in roads.items():
-            folium.Marker(
-                location,
-                tooltip=name
-            ).add_to(traffic_map)
-
-        st.subheader("SMARTFLOW Traffic Map")
-
-        st_folium(
-            traffic_map,
-            height=500,
-            width=None,
-            key="smartflow_persistent_map"
+    # Start marker
+    folium.Marker(
+        START,
+        tooltip="START: Silk Institute",
+        popup=START_NAME,
+        icon=folium.Icon(
+            color="green",
+            icon="play"
         )
+    ).add_to(traffic_map)
+
+    # Destination marker
+    folium.Marker(
+        END,
+        tooltip="DESTINATION: Majestic",
+        popup=END_NAME,
+        icon=folium.Icon(
+            color="red",
+            icon="flag"
+        )
+    ).add_to(traffic_map)
+
+    # Fit map around selected route
+    selected_coordinates = (
+        selected["geometry"]["coordinates"]
+    )
+
+    map_bounds = [
+        [point[1], point[0]]
+        for point in selected_coordinates
+    ]
+
+    traffic_map.fit_bounds(map_bounds)
+
+    st.divider()
+    st.header("🗺️ Actual Bengaluru Road Map")
+
+    st_folium(
+        traffic_map,
+        height=520,
+        width=700,
+        key="smartflow_bengaluru_map",
+        returned_objects=[]
+    )
+
+    # --------------------------------
+    # ROAD NAMES / DIRECTIONS
+    # --------------------------------
+
+    st.subheader("Roads along selected route")
+
+    road_names = []
+
+    for leg in selected.get("legs", []):
+        for step in leg.get("steps", []):
+
+            name = step.get("name", "").strip()
+
+            if name and name not in road_names:
+                road_names.append(name)
+
+    if road_names:
+
+        for number, road in enumerate(road_names, 1):
+            st.write(f"{number}. {road}")
+
+    else:
+        st.info("No individual road names returned.")
+
+    st.caption(
+        "Blue = selected route | Green = alternatives"
+    )
 
 else:
-    st.info("Choose your locations and press FIND BEST ROUTE.")
+
+    st.info(
+        "Press FIND REAL BENGALURU ROUTES "
+        "to display your journey."
+    )
+
+
+# -----------------------------------
+# PROJECT INFORMATION
+# -----------------------------------
 
 st.divider()
-st.header("Traffic Monitoring")
 
-average = sum(traffic.values()) / len(traffic)
+st.header("📊 SMARTFLOW System")
 
-st.metric("Average road congestion", f"{average:.1f}%")
+st.write(
+    "Routing source: OpenStreetMap road data "
+    "through OSRM."
+)
 
-if accident:
-    st.error("Accident simulation is active.")
-elif average >= 70:
-    st.warning("High traffic conditions")
-elif average >= 40:
-    st.info("Moderate traffic conditions")
-else:
-    st.success("Low traffic conditions")
+st.write(
+    "Route estimates are based on the routing "
+    "engine, not live traffic measurements."
+)
 
-st.caption("SMARTFLOW | Engineering Project Prototype")
+st.warning(
+    "This is an engineering prototype. "
+    "The public routing service may limit requests. "
+    "Always follow actual road signs and traffic rules."
+)
+
+st.caption(
+    "SMARTFLOW | Bengaluru Intelligent Transport "
+    "Engineering Project"
+)
