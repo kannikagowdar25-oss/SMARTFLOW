@@ -1,4 +1,3 @@
-
 import streamlit as st
 import networkx as nx
 import folium
@@ -24,9 +23,12 @@ h1, h2, h3 {
 
 st.title("🚦 SMARTFLOW")
 st.subheader("Intelligent Traffic & Route Optimization System")
-st.info("Student prototype | Simulated traffic data")
+st.info("Engineering prototype | Simulated traffic data")
 
-# Road locations (demonstration network)
+# Remember the calculated route across Streamlit reruns
+if "saved_route" not in st.session_state:
+    st.session_state.saved_route = None
+
 roads = {
     "School Junction": (12.9080, 77.5660),
     "Office Junction": (12.9160, 77.5750),
@@ -54,16 +56,20 @@ traffic = {}
 for a, b, distance, speed in road_list:
     name = a + " - " + b
     traffic[name] = st.sidebar.slider(
-        name, 0, 100, 35
+        name, 0, 100, 35, key="traffic_" + name
     )
 
-accident = st.sidebar.checkbox("Simulate accident")
+accident = st.sidebar.checkbox(
+    "Simulate accident",
+    key="accident"
+)
 
 accident_road = st.sidebar.selectbox(
     "Affected road",
     list(traffic.keys())
 )
 
+# Build road network
 G = nx.Graph()
 
 for a, b, distance, speed in road_list:
@@ -75,7 +81,6 @@ for a, b, distance, speed in road_list:
     )
 
     travel_time = distance / actual_speed * 60
-
     closed = accident and name == accident_road
 
     G.add_edge(
@@ -85,21 +90,27 @@ for a, b, distance, speed in road_list:
         closed=closed
     )
 
-st.header("🗺️ Route Optimization")
+st.header("Route Optimization")
 
 col1, col2 = st.columns(2)
 
 with col1:
     source = st.selectbox(
-        "Starting point", list(roads.keys())
+        "Starting point",
+        list(roads.keys())
     )
 
 with col2:
     destination = st.selectbox(
-        "Destination", list(roads.keys()), index=1
+        "Destination",
+        list(roads.keys()),
+        index=1
     )
 
+# Calculate only when the button is pressed
 if st.button("FIND BEST ROUTE", type="primary"):
+
+    st.session_state.saved_route = None
 
     if source == destination:
         st.warning("Choose two different locations.")
@@ -122,68 +133,100 @@ if st.button("FIND BEST ROUTE", type="primary"):
                 )
             )[:3]
 
-            def route_time(route):
+            def calculate_time(route):
                 return sum(
                     H[u][v]["time"]
                     for u, v in zip(route[:-1], route[1:])
                 )
 
-            best = routes[0]
-            best_time = route_time(best)
+            st.session_state.saved_route = {
+                "source": source,
+                "destination": destination,
+                "routes": routes,
+                "times": [calculate_time(r) for r in routes]
+            }
 
-            st.success("Best route calculated!")
+# IMPORTANT: Display results OUTSIDE the button condition
+# This keeps the map visible after Streamlit reruns.
 
-            c1, c2, c3 = st.columns(3)
+result = st.session_state.saved_route
 
-            c1.metric("Travel time", f"{best_time:.1f} min")
-            c2.metric("Road segments", len(best) - 1)
-            c3.metric("Routes found", len(routes))
+if result is not None:
 
-            st.subheader("Recommended route")
-            st.write(" ➜ ".join(best))
+    # Check that saved route matches current selections
+    if (result["source"] != source or
+            result["destination"] != destination):
 
-            for i, route in enumerate(routes):
-                st.write(
-                    f"Alternative {i+1}: "
-                    + " ➜ ".join(route)
-                    + f" | {route_time(route):.1f} minutes"
-                )
+        st.info("Press FIND BEST ROUTE to calculate the new journey.")
 
-            m = folium.Map(
-                location=[12.916, 77.574],
-                zoom_start=14
+    else:
+        best = result["routes"][0]
+        best_time = result["times"][0]
+
+        st.success("SMARTFLOW found the recommended route!")
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Travel time", f"{best_time:.1f} min")
+        c2.metric("Road segments", len(best) - 1)
+        c3.metric("Routes found", len(result["routes"]))
+
+        st.subheader("Recommended route")
+        st.write(" → ".join(best))
+
+        for i, route in enumerate(result["routes"]):
+            st.write(
+                f"Alternative {i+1}: "
+                + " → ".join(route)
+                + f" | {result['times'][i]:.1f} minutes"
             )
 
-            for u, v, data in G.edges(data=True):
-                color = (
-                    "black" if data["closed"]
-                    else "red" if data["congestion"] >= 70
-                    else "orange" if data["congestion"] >= 40
-                    else "green"
-                )
+        # Create map outside button condition
+        traffic_map = folium.Map(
+            location=[12.916, 77.574],
+            zoom_start=14,
+            tiles="OpenStreetMap"
+        )
 
-                folium.PolyLine(
-                    [roads[u], roads[v]],
-                    color=color,
-                    weight=5,
-                    tooltip=f"{u} - {v}"
-                ).add_to(m)
+        for u, v, data in G.edges(data=True):
+
+            color = (
+                "black" if data["closed"]
+                else "red" if data["congestion"] >= 70
+                else "orange" if data["congestion"] >= 40
+                else "green"
+            )
 
             folium.PolyLine(
-                [roads[node] for node in best],
-                color="blue",
-                weight=9,
-                tooltip="Recommended route"
-            ).add_to(m)
+                [roads[u], roads[v]],
+                color=color,
+                weight=5,
+                tooltip=f"{u} - {v}"
+            ).add_to(traffic_map)
 
-            for name, location in roads.items():
-                folium.Marker(
-                    location,
-                    tooltip=name
-                ).add_to(m)
+        folium.PolyLine(
+            [roads[node] for node in best],
+            color="blue",
+            weight=9,
+            tooltip="Recommended route"
+        ).add_to(traffic_map)
 
-            st.subheader("SMARTFLOW Traffic Map")
-            st_folium(m, height=450, width=None)
+        for name, location in roads.items():
+            folium.Marker(
+                location,
+                tooltip=name
+            ).add_to(traffic_map)
+
+        st.subheader("SMARTFLOW Traffic Map")
+
+        st_folium(
+            traffic_map,
+            height=500,
+            width=None,
+            key="smartflow_persistent_map"
+        )
+
+else:
+    st.info("Choose your locations and press FIND BEST ROUTE.")
 
 st.divider()
 st.header("Traffic Monitoring")
