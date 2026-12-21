@@ -508,7 +508,7 @@ if st.button("🚗 FIND AVAILABLE ROUTES", type="primary"):
                 city_map.fit_bounds(all_points)
 
                 st.components.v1.html(
-                    city_map._repr_html_()
+                    city_map._repr_html_(),
                     height=570,
                     scrolling=False
                 )
