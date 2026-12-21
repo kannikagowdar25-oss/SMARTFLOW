@@ -149,7 +149,75 @@ if "routes" in st.session_state:
     routes = st.session_state["routes"]
     start = st.session_state["start"]
     end = st.session_state["end"]
+# ACCIDENT SIMULATOR
 
+st.markdown("## 🚨 Accident Management")
+
+st.warning(
+    "Demonstration mode: simulate an accident "
+    "on one of the calculated alternative routes."
+)
+
+accident_active = st.checkbox(
+    "🚨 Activate accident simulation",
+    key="accident_active"
+)
+
+route_options = [
+    f"Route {i+1}"
+    for i in range(len(routes))
+]
+
+affected_route = st.selectbox(
+    "Select accident-affected route",
+    route_options,
+    key="affected_route"
+)
+
+affected_index = route_options.index(affected_route)
+
+if accident_active:
+
+    st.error(
+        f"Accident reported on {affected_route}!"
+    )
+
+    available_routes = [
+        (i, route)
+        for i, route in enumerate(routes)
+        if i != affected_index
+    ]
+
+    if available_routes:
+
+        best_index, best_route = min(
+            available_routes,
+            key=lambda item: item[1]["duration"]
+        )
+
+        st.success(
+            f"SMARTFLOW recommends Route {best_index+1} "
+            "as an alternative."
+        )
+
+        st.metric(
+            "Alternative travel time",
+            f"{best_route['duration']/60:.1f} minutes"
+        )
+
+        st.session_state["accident_route_index"] = best_index
+
+    else:
+
+        st.warning(
+            "No alternative route was returned. "
+            "Please try another journey."
+        )
+
+else:
+
+    st.session_state["accident_route_index"] = None
+    st.info("No simulated accident active.")
     st.success("Routes calculated successfully!")
 
     options = [
@@ -162,8 +230,14 @@ if "routes" in st.session_state:
         range(len(routes)),
         format_func=lambda i: options[i]
     )
+accident_index = st.session_state.get(
+    "accident_route_index"
+)
 
-    chosen = routes[selected]
+if accident_active and accident_index is not None:
+    selected = accident_index
+
+chosen = routes[selected]
 
     st.markdown("### 🗺️ Bengaluru Route Map")
 
