@@ -238,8 +238,7 @@ if accident_active and accident_index is not None:
     selected = accident_index
 
 chosen = routes[selected]
-
-    st.markdown("### 🗺️ Bengaluru Route Map")
+st.markdown("### 🗺️ Bengaluru Route Map")
 
     route_map = folium.Map(
         location=[start["lat"], start["lon"]],
