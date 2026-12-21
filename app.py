@@ -1,48 +1,65 @@
 import streamlit as st
 import requests
 import folium
-import time
+import math
 from streamlit_folium import st_folium
 
+# ---------------- PAGE SETTINGS ----------------
+
 st.set_page_config(
-    page_title="SMARTFLOW Bengaluru",
+    page_title="SMARTFLOW 2.0",
     page_icon="🚦",
     layout="wide"
 )
 
-st.title("🚦 SMARTFLOW")
-st.subheader("Bengaluru Smart Route Optimization")
+st.markdown("""
+<style>
+.stApp {
+    background-color: #081426;
+    color: white;
+}
+h1, h2, h3 {
+    color: #53C8FF;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.title("🚦 SMARTFLOW 2.0")
+st.subheader("Bengaluru Intelligent Route Optimization System")
 
 st.info(
-    "Select any starting point and destination "
-    "within Bengaluru to find road routes."
+    "Explore Bengaluru routes, compare journeys "
+    "and simulate traffic accidents."
 )
 
-# Approximate Bengaluru coverage limits
-MIN_LAT, MAX_LAT = 12.70, 13.25
-MIN_LON, MAX_LON = 77.30, 77.90
+# ---------------- API SETTINGS ----------------
 
 HEADERS = {
-    "User-Agent": "SMARTFLOW-Student-Project/1.0"
+    "User-Agent": "SMARTFLOW-Student-Project/2.0"
 }
 
+NOMINATIM = "https://nominatim.openstreetmap.org/search"
+OSRM = "https://router.project-osrm.org/route/v1/driving"
+
+# ---------------- LOCATION SEARCH ----------------
+
 @st.cache_data(ttl=3600)
-def geocode(place):
-    url = "https://nominatim.openstreetmap.org/search"
+def find_location(place):
 
     params = {
         "q": place + ", Bengaluru, Karnataka, India",
         "format": "jsonv2",
         "limit": 1,
-        "countrycodes": "in",
-        "viewbox": "77.30,13.25,77.90,12.70",
-        "bounded": 1
+        "countrycodes": "in"
     }
 
     response = requests.get(
-        url, params=params,
-        headers=HEADERS, timeout=20
+        NOMINATIM,
+        params=params,
+        headers=HEADERS,
+        timeout=20
     )
+
     response.raise_for_status()
     results = response.json()
 
@@ -50,280 +67,504 @@ def geocode(place):
         return None
 
     result = results[0]
-    lat = float(result["lat"])
-    lon = float(result["lon"])
-
-    if not (MIN_LAT <= lat <= MAX_LAT and
-            MIN_LON <= lon <= MAX_LON):
-        return None
 
     return {
-        "lat": lat,
-        "lon": lon,
-        "name": result["display_name"]
+        "name": result["display_name"],
+        "lat": float(result["lat"]),
+        "lon": float(result["lon"])
     }
 
 
+# ---------------- DISTANCE CALCULATION ----------------
+
+def haversine(lat1, lon1, lat2, lon2):
+
+    radius = 6371000
+
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+
+    a = (
+        math.sin(dp / 2) ** 2
+        + math.cos(p1) * math.cos(p2)
+        * math.sin(dl / 2) ** 2
+    )
+
+    return radius * 2 * math.atan2(
+        math.sqrt(a), math.sqrt(1 - a)
+    )
+
+
+# ---------------- ACCIDENT DETECTION ----------------
+
+def route_near_accident(route, accident, radius=300):
+
+    coordinates = route["geometry"]["coordinates"]
+
+    accident_lat = accident["lat"]
+    accident_lon = accident["lon"]
+
+    minimum = float("inf")
+
+    for lon, lat in coordinates:
+
+        distance = haversine(
+            accident_lat,
+            accident_lon,
+            lat,
+            lon
+        )
+
+        minimum = min(minimum, distance)
+
+        if minimum <= radius:
+            return True
+
+    return False
+
+
+# ---------------- ROUTE CALCULATION ----------------
+
 def get_routes(start, end):
-    url = (
-        "https://router.project-osrm.org/route/v1/driving/"
+
+    coordinates = (
         f"{start['lon']},{start['lat']};"
         f"{end['lon']},{end['lat']}"
     )
 
     params = {
-        "alternatives": "2",
-        "steps": "true",
+        "alternatives": "true",
+        "steps": "false",
         "overview": "full",
         "geometries": "geojson"
     }
 
     response = requests.get(
-        url, params=params, timeout=40
+        f"{OSRM}/{coordinates}",
+        params=params,
+        timeout=40
     )
+
     response.raise_for_status()
 
     data = response.json()
 
     if data.get("code") != "Ok":
-        raise ValueError("No road route found.")
+        raise ValueError("No route was returned.")
 
     return data["routes"]
 
 
-# User-selectable locations
-with st.form("route_form"):
-    st.markdown("### 📍 Choose your journey")
+# ---------------- SIDEBAR ----------------
 
-    start_place = st.text_input(
-        "Starting point",
-        placeholder="Example: Silk Institute"
+st.sidebar.title("⚙️ SMARTFLOW Controls")
+
+st.sidebar.markdown("### Accident Simulation")
+
+accident_enabled = st.sidebar.toggle(
+    "Enable accident simulation",
+    value=False
+)
+
+accident_radius = st.sidebar.slider(
+    "Accident influence radius (metres)",
+    100, 1000, 300, 50
+)
+
+st.sidebar.caption(
+    "This is a simulated incident, not a live accident alert."
+)
+
+# ---------------- DESTINATIONS ----------------
+
+st.header("📍 Select Your Journey")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    start_text = st.text_input(
+        "Starting location",
+        placeholder="Example: Raghuvanahalli"
     )
 
-    end_place = st.text_input(
-        "Destination",
-        placeholder="Example: Whitefield"
+with col2:
+    end_text = st.text_input(
+        "Final destination",
+        placeholder="Example: KSIT, Bengaluru"
     )
 
-    submitted = st.form_submit_button(
-        "FIND BEST ROUTE",
-        use_container_width=True
+accident_text = ""
+
+if accident_enabled:
+
+    st.warning("Accident simulation is ON.")
+
+    accident_text = st.text_input(
+        "Simulated accident location",
+        placeholder="Example: Kanakapura Road, Bengaluru"
     )
 
-if submitted:
-    if not start_place.strip() or not end_place.strip():
-        st.error("Enter both locations.")
+st.caption(
+    "Enter Bengaluru locations, neighbourhoods, "
+    "landmarks or road names."
+)
+
+# ---------------- SEARCH BUTTON ----------------
+
+if st.button("🚗 FIND AVAILABLE ROUTES", type="primary"):
+
+    if not start_text.strip() or not end_text.strip():
+
+        st.error("Enter both starting and destination locations.")
+
+    elif accident_enabled and not accident_text.strip():
+
+        st.error("Enter the simulated accident location.")
+
     else:
+
         try:
+
             with st.spinner("Finding Bengaluru locations..."):
-                start = geocode(start_place)
 
-                # Respect public geocoding service rate limit
-                time.sleep(1)
+                start = find_location(start_text.strip())
+                end = find_location(end_text.strip())
 
-                end = geocode(end_place)
+                accident = None
+
+                if accident_enabled:
+                    accident = find_location(
+                        accident_text.strip()
+                    )
 
             if not start or not end:
+
                 st.error(
-                    "One or both locations could not be found "
-                    "within the approximate Bengaluru coverage area. "
-                    "Try a more specific location or landmark."
+                    "Could not find one of the locations. "
+                    "Try a more specific Bengaluru landmark."
                 )
+
+            elif (
+                start["lat"] == end["lat"]
+                and start["lon"] == end["lon"]
+            ):
+
+                st.error("Starting point and destination are the same.")
+
+            elif accident_enabled and not accident:
+
+                st.error(
+                    "Could not locate the simulated accident. "
+                    "Try another location."
+                )
+
             else:
-                with st.spinner("Calculating actual road routes..."):
+
+                with st.spinner(
+                    "Calculating available driving routes..."
+                ):
+
                     routes = get_routes(start, end)
 
-                st.session_state["routes"] = routes
-                st.session_state["start"] = start
-                st.session_state["end"] = end
+                # Check routes against simulated accident
 
-        except requests.RequestException as e:
-            st.error(f"Network/API error: {e}")
-        except Exception as e:
-            st.error(str(e))
+                route_results = []
 
+                for index, route in enumerate(routes):
 
-# Display calculated routes
-if "routes" in st.session_state:
+                    affected = False
 
-    routes = st.session_state["routes"]
-    start = st.session_state["start"]
-    end = st.session_state["end"]
-# ACCIDENT SIMULATOR
+                    if accident_enabled:
 
-st.markdown("## 🚨 Accident Management")
+                        affected = route_near_accident(
+                            route,
+                            accident,
+                            accident_radius
+                        )
 
-st.warning(
-    "Demonstration mode: simulate an accident "
-    "on one of the calculated alternative routes."
-)
+                    route_results.append({
+                        "route": route,
+                        "number": index + 1,
+                        "affected": affected,
+                        "distance": route["distance"] / 1000,
+                        "duration": route["duration"] / 60
+                    })
 
-accident_active = st.checkbox(
-    "🚨 Activate accident simulation",
-    key="accident_active"
-)
+                # Select fastest unaffected route
 
-route_options = [
-    f"Route {i+1}"
-    for i in range(len(routes))
-]
+                safe_routes = [
+                    item for item in route_results
+                    if not item["affected"]
+                ]
 
-affected_route = st.selectbox(
-    "Select accident-affected route",
-    route_options,
-    key="affected_route"
-)
+                if accident_enabled and safe_routes:
 
-affected_index = route_options.index(affected_route)
+                    recommended = min(
+                        safe_routes,
+                        key=lambda item: item["duration"]
+                    )
 
-if accident_active:
+                elif not accident_enabled:
 
-    st.error(
-        f"Accident reported on {affected_route}!"
-    )
+                    recommended = min(
+                        route_results,
+                        key=lambda item: item["duration"]
+                    )
 
-    available_routes = [
-        (i, route)
-        for i, route in enumerate(routes)
-        if i != affected_index
-    ]
+                else:
+                    recommended = None
 
-    if available_routes:
+                st.success(
+                    f"{len(routes)} practical route option(s) returned."
+                )
 
-        best_index, best_route = min(
-            available_routes,
-            key=lambda item: item[1]["duration"]
-        )
+                st.subheader("📊 Journey Summary")
 
-        st.success(
-            f"SMARTFLOW recommends Route {best_index+1} "
-            "as an alternative."
-        )
+                if recommended:
 
-        st.metric(
-            "Alternative travel time",
-            f"{best_route['duration']/60:.1f} minutes"
-        )
+                    a, b, c = st.columns(3)
 
-        st.session_state["accident_route_index"] = best_index
+                    a.metric(
+                        "Recommended time",
+                        f"{recommended['duration']:.1f} min"
+                    )
 
-    else:
+                    b.metric(
+                        "Distance",
+                        f"{recommended['distance']:.2f} km"
+                    )
 
-        st.warning(
-            "No alternative route was returned. "
-            "Please try another journey."
-        )
+                    c.metric(
+                        "Routes available",
+                        str(len(routes))
+                    )
 
-else:
+                    if accident_enabled:
+                        st.success(
+                            "Recommended route avoids the "
+                            "simulated accident area."
+                        )
 
-    st.session_state["accident_route_index"] = None
-    st.info("No simulated accident active.")
-    st.success("Routes calculated successfully!")
+                elif accident_enabled:
 
-    options = [
-        f"Route {i+1} - {r['distance']/1000:.2f} km"
-        for i, r in enumerate(routes)
-    ]
+                    st.error(
+                        "All returned route options are near "
+                        "the simulated accident. No unaffected "
+                        "alternative was found."
+                    )
 
-    selected = st.selectbox(
-        "Select your preferred route",
-        range(len(routes)),
-        format_func=lambda i: options[i]
-    )
-accident_index = st.session_state.get(
-    "accident_route_index"
-)
+                # ---------------- ROUTE DETAILS ----------------
 
-if accident_active and accident_index is not None:
-    selected = accident_index
+                st.subheader("🛣️ Available Routes")
 
-chosen = routes[selected]
-st.markdown("### 🗺️ Bengaluru Route Map")
+                for item in route_results:
 
-    route_map = folium.Map(
-        location=[start["lat"], start["lon"]],
-        zoom_start=12,
-        control_scale=True
-    )
+                    route_number = item["number"]
 
-    # Draw alternative routes
-    for i, route in enumerate(routes):
-        coordinates = [
-            [lat, lon]
-            for lon, lat in route["geometry"]["coordinates"]
-        ]
+                    if item["affected"]:
+                        status = "⚠️ Near simulated accident"
+                    elif recommended is item:
+                        status = "⭐ Recommended route"
+                    else:
+                        status = "Available alternative"
 
-        folium.PolyLine(
-            coordinates,
-            color="blue" if i == selected else "gray",
-            weight=7 if i == selected else 4,
-            opacity=0.9 if i == selected else 0.55,
-            tooltip=f"Route {i+1}"
-        ).add_to(route_map)
+                    with st.expander(
+                        f"Route {route_number} — {status}",
+                        expanded=True
+                    ):
 
-    folium.Marker(
-        [start["lat"], start["lon"]],
-        tooltip="Starting point",
-        popup=start["name"],
-        icon=folium.Icon(color="green", icon="play")
-    ).add_to(route_map)
+                        x, y = st.columns(2)
 
-    folium.Marker(
-        [end["lat"], end["lon"]],
-        tooltip="Destination",
-        popup=end["name"],
-        icon=folium.Icon(color="red", icon="flag")
-    ).add_to(route_map)
+                        x.metric(
+                            "Distance",
+                            f"{item['distance']:.2f} km"
+                        )
 
-    bounds = [
-        [start["lat"], start["lon"]],
-        [end["lat"], end["lon"]]
-    ]
+                        y.metric(
+                            "Estimated time",
+                            f"{item['duration']:.1f} min"
+                        )
 
-    route_map.fit_bounds(bounds)
+                        st.write(status)
 
-    st_folium(
-        route_map,
-        height=480,
-        use_container_width=True,
-        key="smartflow_map"
-    )
+                # ---------------- INTERACTIVE MAP ----------------
 
-    st.markdown("### 📊 Route Information")
+                st.subheader("🗺️ Bengaluru Route Map")
 
-    col1, col2 = st.columns(2)
+                city_map = folium.Map(
+                    location=[
+                        start["lat"],
+                        start["lon"]
+                    ],
+                    zoom_start=12,
+                    control_scale=True
+                )
 
-    col1.metric(
-        "Distance",
-        f"{chosen['distance']/1000:.2f} km"
-    )
+                # Draw all routes
 
-    col2.metric(
-        "Estimated duration",
-        f"{chosen['duration']/60:.0f} minutes"
-    )
+                for item in route_results:
 
-    st.markdown("### 🧭 Turn-by-turn directions")
+                    coords = item["route"]["geometry"]["coordinates"]
 
-    for leg in chosen["legs"]:
-        for step in leg["steps"]:
-            maneuver = step["maneuver"]
-            instruction = maneuver.get("type", "Continue")
+                    points = [
+                        [lat, lon]
+                        for lon, lat in coords
+                    ]
 
-            modifier = maneuver.get("modifier", "")
-            road = step.get("name") or "Unnamed road"
+                    if item["affected"]:
+                        color = "red"
+                        weight = 5
 
-            distance = step["distance"]
+                    elif recommended is item:
+                        color = "blue"
+                        weight = 8
 
-            st.write(
-                f"➡️ {instruction.capitalize()} "
-                f"{modifier} onto **{road}** "
-                f"({distance:.0f} metres)"
+                    else:
+                        color = "green"
+                        weight = 5
+
+                    folium.PolyLine(
+                        points,
+                        color=color,
+                        weight=weight,
+                        opacity=0.85,
+                        tooltip=(
+                            f"Route {item['number']} | "
+                            f"{item['duration']:.1f} minutes"
+                        )
+                    ).add_to(city_map)
+
+                # Start marker
+
+                folium.Marker(
+                    [start["lat"], start["lon"]],
+                    tooltip="Starting location",
+                    popup=start["name"],
+                    icon=folium.Icon(
+                        color="green",
+                        icon="play"
+                    )
+                ).add_to(city_map)
+
+                # Destination marker
+
+                folium.Marker(
+                    [end["lat"], end["lon"]],
+                    tooltip="Final destination",
+                    popup=end["name"],
+                    icon=folium.Icon(
+                        color="blue",
+                        icon="flag"
+                    )
+                ).add_to(city_map)
+
+                # Accident marker and influence circle
+
+                if accident_enabled:
+
+                    folium.Marker(
+                        [accident["lat"], accident["lon"]],
+                        tooltip="Simulated accident",
+                        popup=accident["name"],
+                        icon=folium.Icon(
+                            color="red",
+                            icon="warning-sign"
+                        )
+                    ).add_to(city_map)
+
+                    folium.Circle(
+                        [accident["lat"], accident["lon"]],
+                        radius=accident_radius,
+                        color="red",
+                        fill=True,
+                        fill_opacity=0.12,
+                        tooltip="Simulated accident influence area"
+                    ).add_to(city_map)
+
+                # Fit map around all route points
+
+                all_points = [
+                    [start["lat"], start["lon"]],
+                    [end["lat"], end["lon"]]
+                ]
+
+                if accident_enabled:
+                    all_points.append([
+                        accident["lat"],
+                        accident["lon"]
+                    ])
+
+                for item in route_results:
+
+                    all_points.extend([
+                        [lat, lon]
+                        for lon, lat in
+                        item["route"]["geometry"]["coordinates"]
+                    ])
+
+                city_map.fit_bounds(all_points)
+
+                st_folium(
+                    city_map,
+                    height=550,
+                    use_container_width=True
+                )
+
+                # ---------------- LEGEND ----------------
+
+                st.markdown("""
+                **Map legend**
+
+                🔵 Blue — Recommended route
+
+                🟢 Green — Alternative route
+
+                🔴 Red — Route near simulated accident
+                """)
+
+                st.caption(
+                    "SMARTFLOW uses OpenStreetMap location data "
+                    "and OSRM driving routes. Route options are "
+                    "the alternatives returned by the routing service."
+                )
+
+        except requests.exceptions.Timeout:
+
+            st.error(
+                "The map service took too long to respond. "
+                "Please try again later."
             )
+
+        except requests.exceptions.RequestException:
+
+            st.error(
+                "Could not connect to the mapping service. "
+                "Check your internet connection and try again."
+            )
+
+        except Exception as error:
+
+            st.error(f"Something went wrong: {error}")
+
+
+# ---------------- FOOTER ----------------
 
 st.divider()
 
-st.caption(
-    "SMARTFLOW | Bengaluru-wide Engineering Prototype | "
-    "OpenStreetMap + OSRM"
-)
+st.markdown("""
+### 🚦 About SMARTFLOW
+
+SMARTFLOW is a student-developed intelligent traffic
+and route optimization prototype.
+
+Its purpose is to help users compare alternative routes
+and understand how simulated road incidents can affect
+journey planning.
+
+**Project focus:** Sustainable Cities and Communities (SDG 11)
+
+**Data:** OpenStreetMap | Routing: OSRM
+""")
