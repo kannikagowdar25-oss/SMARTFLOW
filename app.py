@@ -507,10 +507,10 @@ if st.button("🚗 FIND AVAILABLE ROUTES", type="primary"):
 
                 city_map.fit_bounds(all_points)
 
-                st_folium(
-                    city_map,
-                    height=550,
-                    use_container_width=True
+                st.components.v1.html(
+                    city_map._repr_html_()
+                    height=570,
+                    scrolling=False
                 )
 
                 # ---------------- LEGEND ----------------
