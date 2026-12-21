@@ -1,4 +1,4 @@
 streamlit
-networkx
+requests
 folium
 streamlit-folium
